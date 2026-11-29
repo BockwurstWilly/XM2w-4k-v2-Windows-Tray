@@ -140,6 +140,40 @@ internal static class Xm2w
         }
     }
 
+    /// <summary>Diagnostics: print every input report of all vendor collections for a while.</summary>
+    public static void Listen(int seconds)
+    {
+        var tasks = new List<Task>();
+        var end = DateTime.Now.AddSeconds(seconds);
+        foreach (var path in Native.EnumerateHidPaths())
+        {
+            if (!path.Contains("vid_3367", StringComparison.OrdinalIgnoreCase)) continue;
+            var h = Native.CreateFile(path, Native.GENERIC_READ | Native.GENERIC_WRITE, Native.FILE_SHARE_READ | Native.FILE_SHARE_WRITE,
+                IntPtr.Zero, Native.OPEN_EXISTING, 0x40000000 /* overlapped */, IntPtr.Zero);
+            if (h.IsInvalid) { Console.WriteLine($"cannot open {path}"); continue; }
+            if (!Native.HidD_GetPreparsedData(h, out var pp)) continue;
+            var caps = new Native.HIDP_CAPS();
+            try { Native.HidP_GetCaps(pp, ref caps); } finally { Native.HidD_FreePreparsedData(pp); }
+            Console.WriteLine($"open {caps.UsagePage:X4}/{caps.Usage:X2} in={caps.InputReportByteLength} {path}");
+            if (caps.InputReportByteLength == 0) { h.Dispose(); continue; }
+            var fs = new FileStream(h, FileAccess.Read, 1, true);
+            int len = caps.InputReportByteLength; string tag = $"{caps.UsagePage:X4}/{caps.Usage:X2}";
+            tasks.Add(Task.Run(async () =>
+            {
+                var buf = new byte[len];
+                while (DateTime.Now < end)
+                {
+                    using var cts = new CancellationTokenSource(end - DateTime.Now);
+                    int n;
+                    try { n = await fs.ReadAsync(buf, cts.Token); } catch { break; }
+                    int last = Array.FindLastIndex(buf, b => b != 0);
+                    Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {tag}: {BitConverter.ToString(buf, 0, Math.Max(last + 1, Math.Min(n, 8)))}");
+                }
+            }));
+        }
+        Task.WaitAll(tasks.ToArray());
+    }
+
     /// <summary>Reads the 1024-byte settings block (cmd 0x12, answer in report 0xA0 / 1041 bytes).</summary>
     public static byte[]? ReadConfigBlock()
     {

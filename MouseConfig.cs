@@ -15,10 +15,30 @@ internal sealed class MouseConfig
     public static MouseConfig? Read()
     {
         var b = Xm2w.ReadConfigBlock();
-        return b is null ? null : new MouseConfig(b);
+        if (b is null) return null;
+        LastKnown = new MouseConfig(b);
+        return new MouseConfig(b);
+    }
+
+    /// <summary>Copy of the last block read from the mouse (for the CPI display). Read-only use.</summary>
+    public static MouseConfig? LastKnown { get; private set; }
+
+    /// <summary>Writes a complete block (profile) to the mouse; only the changed parts are sent.</summary>
+    public static string? ApplyBlock(byte[] block)
+    {
+        if (block.Length != 0x400) return "Invalid profile file";
+        var cur = Read();
+        if (cur is null) return "Mouse not reachable";
+        byte polling = cur.B[0x05];
+        Array.Copy(block, cur.B, 0x400);
+        if (Xm2w.IsWired()) cur.B[0x05] = polling; // polling rate can't be set on cable; keep the stored wireless value
+        var err = cur.Apply();
+        if (err is null) LastKnown = new MouseConfig(cur.B);
+        return err;
     }
 
     public byte[] Original => (byte[])_orig.Clone();
+    public static MouseConfig FromBlock(byte[] block) => new(block);
 
     // ---------- simple fields ----------
     public sbyte AngleTuning { get => (sbyte)B[0x01]; set => B[0x01] = (byte)Math.Clamp((int)value, -127, 127); }
@@ -206,6 +226,7 @@ internal sealed class MouseConfig
         bool need14 = force || Changed((0x01, 0x01), (0x07, 0x0B), (0x0D, 0x36));
         bool need15 = force || Changed((0x03, 0x06), (0x0C, 0x0C), (0x3D, 0x3D), (0x44, 0x44), (0x4B, 0x4B), (0x52, 0x52), (0x59, 0x59), (0x6F, 0x6F));
         bool need16 = force || Changed((0x37, 0x6E));
+        if (!need14 && !need15 && !need16) return null;
 
         if (!wired && !ConnectionOk()) return "Mouse does not answer via the dongle (is it switched on / was it moved?)";
         if (need14 && Xm2w.Transact(Packet14(), t) is null) return "Basic settings (CPI/LOD) were not confirmed";

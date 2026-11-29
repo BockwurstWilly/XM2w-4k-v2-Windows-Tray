@@ -64,12 +64,14 @@ internal sealed class SettingsForm : Form
         backup.Click += (_, _) => SaveBackupAs();
         var restore = new Button { Text = "Restore …", AutoSize = true };
         restore.Click += async (_, _) => await RestoreAsync();
+        var saveProfile = new Button { Text = "Save as profile …", AutoSize = true };
+        saveProfile.Click += (_, _) => SaveProfile();
         var reset = new Button { Text = "Factory reset", AutoSize = true };
         reset.Click += async (_, _) => await FactoryResetAsync();
         _apply.Click += async (_, _) => await ApplyAsync();
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight };
-        bar.Controls.AddRange(new Control[] { _apply, reload, backup, restore, reset });
+        bar.Controls.AddRange(new Control[] { _apply, reload, saveProfile, backup, restore, reset });
         _status.Dock = DockStyle.Bottom; _status.AutoSize = false; _status.Height = 30; _status.Padding = new Padding(10, 6, 4, 0);
         Controls.Add(_tabs);
         Controls.Add(bar);
@@ -391,7 +393,27 @@ internal sealed class SettingsForm : Form
         var diffs = Enumerable.Range(0, 0x70).Where(i => check.B[i] != cfg.B[i] && i != 0x05).ToList();
         _cfg = check;
         ToUi(check);
+        MouseChanged?.Invoke();
         SetBusy(false, diffs.Count == 0 ? $"Saved ({DateTime.Now:HH:mm:ss})." : $"Saved, but {diffs.Count} byte(s) differ – please check.");
+    }
+
+    /// <summary>Raised after the user wrote settings by hand (so automatic profiles re-apply on the next match).</summary>
+    public event Action? MouseChanged;
+
+    private void SaveProfile()
+    {
+        if (_cfg is null) return;
+        var name = Prompt.Ask(this, "Save as profile", "Name of the profile (the values shown in this window are saved):");
+        if (name is null) return;
+        name = Profiles.CleanName(name);
+        if (name.Length == 0) return;
+        if (Profiles.List().Contains(name, StringComparer.OrdinalIgnoreCase)
+            && MessageBox.Show(this, $"Replace profile \"{name}\"?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        bool dirty = _apply.Enabled;
+        var copy = MouseConfig.FromBlock(_cfg.B);
+        FromUi(copy);
+        Profiles.Save(name, copy.B);
+        _status.Text = $"Profile \"{name}\" saved." + (dirty ? " The changes are not written to the mouse yet – press Apply for that." : "");
     }
 
     private void SaveBackupAs()

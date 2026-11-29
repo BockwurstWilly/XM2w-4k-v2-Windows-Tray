@@ -42,6 +42,43 @@ internal static class Program
             Application.Run(f);
             return 0;
         }
+        if (args.Contains("--selftest-profile"))
+        {
+            var c = MouseConfig.Read();
+            if (c is null) { Console.WriteLine("Read failed"); return 1; }
+            var orig = c.Original;
+            int Diff(byte[] a, byte[] b) => Enumerable.Range(0, 0x70).Count(i => a[i] != b[i]);
+            Profiles.Save("_selftest_a", orig);
+            var other = MouseConfig.FromBlock(orig);
+            other.AngleSnapping = !other.AngleSnapping;
+            Profiles.Save("_selftest_b", other.B);
+            Console.WriteLine("apply same profile (expect no write): " + (Profiles.Apply("_selftest_a") ?? "OK"));
+            Console.WriteLine("apply B: " + (Profiles.Apply("_selftest_b") ?? "OK"));
+            var r1 = MouseConfig.Read()!; Console.WriteLine($"  angle snapping now {r1.AngleSnapping}, diff to B: {Diff(r1.B, other.B)}");
+            Console.WriteLine("apply A: " + (Profiles.Apply("_selftest_a") ?? "OK"));
+            var r2 = MouseConfig.Read()!; Console.WriteLine($"  diff to original: {Diff(r2.B, orig)}");
+            Profiles.Delete("_selftest_a"); Profiles.Delete("_selftest_b");
+            var u = Updater.CheckAsync().GetAwaiter().GetResult();
+            Console.WriteLine($"update check: current {Updater.Current}, newer: {u?.Version.ToString() ?? "none"}");
+            return 0;
+        }
+        if (args.Length >= 2 && args[0] == "--show")
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Form f = args[1] switch { "history" => new HistoryForm(), "poll" => new PollingTestForm(), _ => new OptionsForm() };
+            if (args.Length == 3)
+                f.Shown += async (_, _) =>
+                {
+                    await Task.Delay(1500);
+                    using var bmp = new Bitmap(f.Width, f.Height);
+                    f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                    bmp.Save(args[2]);
+                    f.Close();
+                };
+            Application.Run(f);
+            return 0;
+        }
         if (args.Contains("--settings"))
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -56,6 +93,11 @@ internal static class Program
             int last = Array.FindLastIndex(b, x => x != 0);
             for (int i = 0; i <= Math.Max(last, 0x7f); i += 16)
                 Console.WriteLine($"{i:X3}: {BitConverter.ToString(b, i, 16).Replace('-', ' ')}");
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--listen")
+        {
+            Xm2w.Listen(int.Parse(args[1]));
             return 0;
         }
         if (args.Contains("--probe-all"))
@@ -137,13 +179,24 @@ internal sealed class TrayApp : ApplicationContext
 {
     private readonly NotifyIcon _tray = new();
     private readonly System.Windows.Forms.Timer _timer = new();
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 60_000 };
     private readonly ToolStripMenuItem _statusItem = new("Querying …") { Enabled = false };
+    private readonly ToolStripMenuItem _estimateItem = new("") { Enabled = false, Visible = false };
     private readonly ToolStripMenuItem _autostartItem = new("Start with Windows");
     private readonly ToolStripMenuItem _intervalMenu = new("Polling interval");
+    private readonly ToolStripMenuItem _profilesMenu = new("Profiles");
+    private readonly ToolStripMenuItem _updateItem = new("") { Visible = false };
     private readonly SynchronizationContext _ui;
+    private readonly AutoProfileWatcher _auto;
+    private readonly CpiWatcher _cpi = new();
+    private readonly OsdForm _osd = new();
     private int _busy;
     private int _lastWarnLevel = 101;
+    private bool? _wasCharging;
     private IntPtr _iconHandle;
+    private UpdateInfo? _update;
+    private Action? _balloonClick;
+    private DateTime _lastUpdateCheck = DateTime.MinValue;
 
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr h);
 
@@ -159,10 +212,14 @@ internal sealed class TrayApp : ApplicationContext
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
+        menu.Items.Add(_estimateItem);
         menu.Items.Add(new ToolStripSeparator());
         var settingsItem = new ToolStripMenuItem("Mouse settings …", null, (_, _) => OpenSettings());
         settingsItem.Font = new Font(settingsItem.Font, FontStyle.Bold);
         menu.Items.Add(settingsItem);
+        menu.Items.Add(_profilesMenu);
+        menu.Items.Add("Battery history …", null, (_, _) => ShowSingle(ref _history, () => new HistoryForm()));
+        menu.Items.Add("Polling rate test …", null, (_, _) => ShowSingle(ref _pollTest, () => new PollingTestForm()));
         menu.Items.Add("Refresh now", null, (_, _) => Refresh());
         foreach (var (label, sec) in new[] { ("30 seconds", 30), ("1 minute", 60), ("5 minutes", 300), ("15 minutes", 900) })
         {
@@ -171,11 +228,15 @@ internal sealed class TrayApp : ApplicationContext
             _intervalMenu.DropDownItems.Add(it);
         }
         menu.Items.Add(_intervalMenu);
+        menu.Items.Add("Options …", null, (_, _) => OpenOptions());
+        _updateItem.Click += (_, _) => InstallUpdate();
+        _updateItem.Font = new Font(_updateItem.Font, FontStyle.Bold);
+        menu.Items.Add(_updateItem);
         _autostartItem.Click += (_, _) => { Settings.Autostart = !Settings.Autostart; _autostartItem.Checked = Settings.Autostart; };
         menu.Items.Add(_autostartItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
-        menu.Opening += (_, _) => _autostartItem.Checked = Settings.Autostart;
+        menu.Opening += (_, _) => { _autostartItem.Checked = Settings.Autostart; BuildProfilesMenu(); };
 
         _tray.ContextMenuStrip = menu;
         _tray.Text = "XM2w battery: querying …";
@@ -183,27 +244,191 @@ internal sealed class TrayApp : ApplicationContext
         _tray.Visible = true;
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowBalloon(); };
         _tray.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) OpenSettings(); };
+        _tray.BalloonTipClicked += (_, _) => { var a = _balloonClick; _balloonClick = null; a?.Invoke(); };
+        _tray.BalloonTipClosed += (_, _) => _balloonClick = null;
 
         _timer.Tick += (_, _) => Refresh();
         ApplyInterval();
 
-        // Re-query when the PC wakes up or USB devices change.
+        // Re-query when the PC wakes up.
         SystemEvents.PowerModeChanged += (_, e) => { if (e.Mode == PowerModes.Resume) Refresh(); };
 
+        // CPI display: the mouse reports every CPI button press.
+        _osd.CreateControl();
+        _ = _osd.Handle;
+        _cpi.LevelChanged += level => _ui.Post(_ => ShowCpi(level), null);
+
+        _auto = new AutoProfileWatcher(() => _settings is { IsDisposed: false });
+        _auto.Applied += (name, err) =>
+        {
+            if (err is null) _osd.ShowText(name, "Profile applied");
+            BuildProfilesMenu();
+        };
+        if (AppSettings.AutoProfiles) _auto.Start();
+
+        // Update check: first one a minute after start, then once a day.
+        _updateTimer.Tick += async (_, _) => await AutoUpdateCheck();
+        _updateTimer.Start();
+
         Refresh();
+        Task.Run(MouseConfig.Read); // fills MouseConfig.LastKnown for the CPI display
     }
 
     private BatteryStatus? _last;
     private SettingsForm? _settings;
+    private HistoryForm? _history;
+    private PollingTestForm? _pollTest;
+    private OptionsForm? _options;
+    private string? _activeProfile;
+
+    private static void ShowSingle<T>(ref T? form, Func<T> create) where T : Form
+    {
+        if (form is { IsDisposed: false }) { form.WindowState = FormWindowState.Normal; form.Activate(); return; }
+        form = create();
+        form.Show();
+    }
 
     private void OpenSettings()
     {
         if (_settings is { IsDisposed: false }) { _settings.WindowState = FormWindowState.Normal; _settings.Activate(); return; }
         _settings = new SettingsForm();
+        _settings.MouseChanged += () => { _activeProfile = null; _auto.Forget(); };
         _settings.FormClosed += (_, _) => { _settings = null; Refresh(); };
         _settings.Show();
     }
 
+    private void OpenOptions()
+    {
+        if (_options is { IsDisposed: false }) { _options.Activate(); return; }
+        _options = new OptionsForm();
+        _options.UpdateFound += u => { if (u is not null) SetUpdate(u); };
+        _options.FormClosed += (_, _) =>
+        {
+            if (_options?.DialogResult == DialogResult.OK)
+            {
+                if (AppSettings.AutoProfiles) _auto.Start(); else _auto.Stop();
+                _lastWarnLevel = 101;
+            }
+            _options = null;
+        };
+        _options.Show();
+    }
+
+    // ---------- profiles ----------
+    private void BuildProfilesMenu()
+    {
+        _profilesMenu.DropDownItems.Clear();
+        var list = Profiles.List();
+        foreach (var name in list)
+        {
+            var it = new ToolStripMenuItem(name) { Checked = name == _activeProfile };
+            it.Click += (_, _) => ApplyProfile(name);
+            _profilesMenu.DropDownItems.Add(it);
+        }
+        if (list.Length == 0) _profilesMenu.DropDownItems.Add(new ToolStripMenuItem("(no profiles yet)") { Enabled = false });
+        _profilesMenu.DropDownItems.Add(new ToolStripSeparator());
+        _profilesMenu.DropDownItems.Add("Save current mouse settings as profile …", null, (_, _) => SaveCurrentAsProfile());
+        var auto = new ToolStripMenuItem("Switch automatically per program") { Checked = AppSettings.AutoProfiles };
+        auto.Click += (_, _) =>
+        {
+            AppSettings.AutoProfiles = !AppSettings.AutoProfiles;
+            if (AppSettings.AutoProfiles) _auto.Start(); else _auto.Stop();
+        };
+        _profilesMenu.DropDownItems.Add(auto);
+        _profilesMenu.DropDownItems.Add("Manage profiles and rules …", null, (_, _) => OpenOptions());
+    }
+
+    private void ApplyProfile(string name)
+    {
+        _osd.ShowText(name, "Writing profile …");
+        Task.Run(() =>
+        {
+            string? err;
+            try { err = Profiles.Apply(name); } catch (Exception ex) { err = ex.Message; }
+            _ui.Post(_ =>
+            {
+                if (err is null) { _activeProfile = name; _osd.ShowText(name, "Profile applied"); }
+                else Balloon("Profile not applied", err, ToolTipIcon.Warning);
+            }, null);
+        });
+    }
+
+    private void SaveCurrentAsProfile()
+    {
+        var name = Prompt.Ask(null, "Save as profile", "Name of the profile (the current settings of the mouse are saved):");
+        if (name is null || (name = Profiles.CleanName(name)).Length == 0) return;
+        Task.Run(() =>
+        {
+            var cfg = MouseConfig.Read();
+            _ui.Post(_ =>
+            {
+                if (cfg is null) { Balloon("Profile not saved", "Mouse not reachable.", ToolTipIcon.Warning); return; }
+                Profiles.Save(name, cfg.B);
+                _activeProfile = name;
+                Balloon("Profile saved", $"\"{name}\" contains the current settings of the mouse.", ToolTipIcon.Info);
+            }, null);
+        });
+    }
+
+    // ---------- CPI display ----------
+    private void ShowCpi(int level)
+    {
+        if (!AppSettings.CpiOsd) return;
+        var c = MouseConfig.LastKnown;
+        if (c is null) { _osd.ShowText($"CPI level {level + 1}", ""); return; }
+        int x = c.CpiX(level), y = c.CpiY(level);
+        _osd.ShowText(x == y ? $"{x} CPI" : $"{x} / {y} CPI", $"Level {level + 1} of {c.CpiLevelCount}");
+    }
+
+    // ---------- updates ----------
+    private async Task AutoUpdateCheck()
+    {
+        _updateTimer.Interval = 60 * 60_000; // look every hour whether a day has passed
+        if (!AppSettings.UpdateCheck || DateTime.Now - _lastUpdateCheck < TimeSpan.FromHours(24)) return;
+        _lastUpdateCheck = DateTime.Now;
+        try
+        {
+            var u = await Updater.CheckAsync();
+            if (u is null || AppSettings.SkippedVersion == u.Tag) return;
+            SetUpdate(u);
+            Balloon("Update available", $"XM2w Battery Tray {u.Version} is available. Click here to install it.", ToolTipIcon.Info, InstallUpdate);
+        }
+        catch { /* offline: try again tomorrow */ }
+    }
+
+    private void SetUpdate(UpdateInfo u)
+    {
+        _update = u;
+        _updateItem.Text = $"Install update {u.Version} …";
+        _updateItem.Visible = true;
+    }
+
+    private async void InstallUpdate()
+    {
+        if (_update is not { } u) return;
+        var r = MessageBox.Show($"Install XM2w Battery Tray {u.Version}?\n\nThe app downloads the new version from GitHub, closes and starts again.\n" +
+                                "Yes = install, No = open the release page, Cancel = skip this version.",
+            "XM2w Battery Tray", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+        if (r == DialogResult.No) { Updater.OpenPage(u.PageUrl); return; }
+        if (r == DialogResult.Cancel) { AppSettings.SkippedVersion = u.Tag; _updateItem.Visible = false; return; }
+        try
+        {
+            _updateItem.Enabled = false;
+            _updateItem.Text = "Downloading update …";
+            await Updater.InstallAsync(u);
+            ExitThread();
+        }
+        catch (Exception ex)
+        {
+            _updateItem.Enabled = true;
+            _updateItem.Text = $"Install update {u.Version} …";
+            MessageBox.Show("The update failed: " + ex.Message + "\n\nYou can download it from the release page instead.", "XM2w Battery Tray",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Updater.OpenPage(u.PageUrl);
+        }
+    }
+
+    // ---------- battery ----------
     private void ApplyInterval()
     {
         int s = Math.Clamp(Settings.IntervalSeconds, 10, 3600);
@@ -236,14 +461,24 @@ internal sealed class TrayApp : ApplicationContext
         return $"{p} % (wireless)";
     }
 
+    private static string? EstimateText()
+    {
+        var e = BatteryHistory.Estimate();
+        return e is { } x ? $"Lasts {BatteryHistory.FormatDuration(x.RemainingHours)} ({x.PerHour * 24:0.#} %/day)" : null;
+    }
+
     private void Update(BatteryStatus s)
     {
         _last = s;
         if (s.Connection == Connection.Wireless && s.Percent is int wp) Settings.LastWireless = (wp, DateTime.Now);
+        BatteryHistory.Add(s);
 
-        string text = $"XM2w battery: {Describe(s)}\nUpdated: {DateTime.Now:HH:mm}";
+        string? est = s.Connection == Connection.Wireless ? EstimateText() : null;
+        string text = $"XM2w battery: {Describe(s)}" + (est is null ? "" : $"\n{est}") + $"\nUpdated: {DateTime.Now:HH:mm}";
         _tray.Text = text.Length > 127 ? text[..127] : text;
         _statusItem.Text = $"Battery: {Describe(s)}";
+        _estimateItem.Text = est ?? "";
+        _estimateItem.Visible = est is not null;
 
         if (s.Percent is not int p) SetIcon("?", Color.Gray, null, false);
         else if (s.Connection == Connection.Wired)
@@ -256,18 +491,35 @@ internal sealed class TrayApp : ApplicationContext
 
         if (s.Connection == Connection.Wireless && s.Percent is int q)
         {
-            int level = q <= 10 ? 10 : q <= 20 ? 20 : 101;
-            if (level < _lastWarnLevel && level <= 20)
-                _tray.ShowBalloonTip(5000, "XM2w battery low", $"{q} % left – please charge soon.", ToolTipIcon.Warning);
+            int hi = AppSettings.WarnHigh, lo = AppSettings.WarnLow;
+            int level = q <= lo ? lo : q <= hi ? hi : 101;
+            if (level < _lastWarnLevel && level <= hi)
+                Balloon("XM2w battery low", $"{q} % left – please charge soon.", ToolTipIcon.Warning);
             _lastWarnLevel = level;
         }
         else if (s.Connection == Connection.Wired) _lastWarnLevel = 101;
+
+        // fully charged: was charging on the cable, now full
+        if (s.Connection == Connection.Wired && s.Percent is not null)
+        {
+            if (_wasCharging == true && !s.Charging && AppSettings.NotifyFull)
+                Balloon("XM2w fully charged", "You can unplug the cable.", ToolTipIcon.Info);
+            _wasCharging = s.Charging;
+        }
+        else if (s.Connection == Connection.Wireless) _wasCharging = null;
+    }
+
+    private void Balloon(string title, string text, ToolTipIcon icon, Action? onClick = null)
+    {
+        _balloonClick = onClick;
+        _tray.ShowBalloonTip(5000, title, text, icon);
     }
 
     private void ShowBalloon()
     {
         var s = _last;
-        _tray.ShowBalloonTip(3000, "Endgame Gear XM2w", s is null ? "Querying …" : $"Battery: {Describe(s)}", ToolTipIcon.None);
+        string? est = s?.Connection == Connection.Wireless ? EstimateText() : null;
+        Balloon("Endgame Gear XM2w", s is null ? "Querying …" : $"Battery: {Describe(s)}" + (est is null ? "" : $"\n{est}"), ToolTipIcon.None);
         Refresh();
     }
 
@@ -323,6 +575,10 @@ internal sealed class TrayApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         _timer.Stop();
+        _updateTimer.Stop();
+        _auto.Dispose();
+        _cpi.Dispose();
+        _osd.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         if (_iconHandle != IntPtr.Zero) DestroyIcon(_iconHandle);
