@@ -15,6 +15,8 @@ An **unofficial**, lightweight Windows tray app for the **Endgame Gear XM2w 4k v
 > Not affiliated with or endorsed by Endgame Gear. "Endgame Gear" and "XM2w" are trademarks of their owner.
 > Use at your own risk.
 
+What does polling rate, LOD, motion sync … mean? See the [glossary](GLOSSARY.md).
+
 ## Download
 
 Get the latest build from the [Releases](../../releases) page:
