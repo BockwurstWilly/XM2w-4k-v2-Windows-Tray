@@ -14,7 +14,7 @@ internal sealed class HistoryForm : Form
 
     public HistoryForm()
     {
-        Text = "XM2w Tray – Battery history";
+        Text = "XM2w Companion – Battery history";
         Font = new Font("Segoe UI", 9f);
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(820, 440);

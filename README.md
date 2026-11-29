@@ -1,6 +1,6 @@
-# XM2w 4k v2 Windows Tray – companion app for the Endgame Gear XM2w 4k v2
+# XM2w 4k v2 Companion – battery, settings and profiles for the Endgame Gear XM2w 4k v2 on Windows
 
-An **unofficial**, lightweight Windows tray app for the **Endgame Gear XM2w 4k v2** wireless mouse.
+An **unofficial**, lightweight Windows companion app (it lives in the system tray) for the **Endgame Gear XM2w 4k v2** wireless mouse.
 
 - Shows the **battery level in the system tray** (number + level bar), all the time
 - **Starts with Windows**, no window, no background service
@@ -23,8 +23,8 @@ Get the latest build from the [Releases](../../releases) page:
 
 | File | Notes |
 |---|---|
-| `XM2wTray-<version>-win-x64.zip` | Self-contained, runs on any 64-bit Windows 10/11 |
-| `XM2wTray-<version>-win-x64-small.zip` | Smaller, needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) |
+| `XM2wCompanion-<version>-win-x64.zip` | Self-contained, runs on any 64-bit Windows 10/11 |
+| `XM2wCompanion-<version>-win-x64-small.zip` | Smaller, needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) |
 
 Unzip anywhere (for example `%LOCALAPPDATA%\Programs\XM2wBattery`) and run `XM2wBattery.exe`.
 The first start enables autostart; you can turn it off in the tray menu.

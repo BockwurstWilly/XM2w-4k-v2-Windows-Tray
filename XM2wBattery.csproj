@@ -8,8 +8,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>XM2wBattery</AssemblyName>
     <RootNamespace>XM2wBattery</RootNamespace>
-    <Version>1.1.1</Version>
-    <Product>XM2w Tray</Product>
+    <Version>1.1.2</Version>
+    <Product>XM2w 4k v2 Companion</Product>
     <Description>Unofficial companion app for the Endgame Gear XM2w 4k v2: battery, settings, profiles</Description>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>

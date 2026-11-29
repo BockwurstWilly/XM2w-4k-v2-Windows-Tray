@@ -46,7 +46,7 @@ internal sealed class SettingsForm : Form
 
     public SettingsForm()
     {
-        Text = "XM2w Tray – Mouse settings";
+        Text = "XM2w Companion – Mouse settings";
         Font = new Font("Segoe UI", 9f);
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(800, 680);

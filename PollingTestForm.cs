@@ -31,7 +31,7 @@ internal sealed class PollingTestForm : Form
 
     public PollingTestForm()
     {
-        Text = "XM2w Tray – Polling rate test";
+        Text = "XM2w Companion – Polling rate test";
         Font = new Font("Segoe UI", 9.5f);
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(640, 330);
