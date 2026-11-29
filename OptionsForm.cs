@@ -26,7 +26,7 @@ internal sealed class OptionsForm : Form
 
     public OptionsForm()
     {
-        Text = "XM2w Battery Tray – Options";
+        Text = "XM2w Tray – Options";
         Font = new Font("Segoe UI", 9f);
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(640, 720);

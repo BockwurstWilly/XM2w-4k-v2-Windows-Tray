@@ -1,6 +1,6 @@
 # Glossary – what the settings do
 
-A short explanation of every setting in XM2w Battery Tray. If you are unsure, keep the default: the mouse works
+A short explanation of every setting in XM2w Tray. If you are unsure, keep the default: the mouse works
 well out of the box.
 
 ## Basic

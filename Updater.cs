@@ -32,7 +32,7 @@ internal static class Updater
     private static HttpClient Client()
     {
         var c = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd($"XM2wBatteryTray/{Current}");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd($"XM2wTray/{Current}");
         c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return c;
     }

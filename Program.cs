@@ -391,7 +391,7 @@ internal sealed class TrayApp : ApplicationContext
             var u = await Updater.CheckAsync();
             if (u is null || AppSettings.SkippedVersion == u.Tag) return;
             SetUpdate(u);
-            Balloon("Update available", $"XM2w Battery Tray {u.Version} is available. Click here to install it.", ToolTipIcon.Info, InstallUpdate);
+            Balloon("Update available", $"XM2w Tray {u.Version} is available. Click here to install it.", ToolTipIcon.Info, InstallUpdate);
         }
         catch { /* offline: try again tomorrow */ }
     }
@@ -406,9 +406,9 @@ internal sealed class TrayApp : ApplicationContext
     private async void InstallUpdate()
     {
         if (_update is not { } u) return;
-        var r = MessageBox.Show($"Install XM2w Battery Tray {u.Version}?\n\nThe app downloads the new version from GitHub, closes and starts again.\n" +
+        var r = MessageBox.Show($"Install XM2w Tray {u.Version}?\n\nThe app downloads the new version from GitHub, closes and starts again.\n" +
                                 "Yes = install, No = open the release page, Cancel = skip this version.",
-            "XM2w Battery Tray", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            "XM2w Tray", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
         if (r == DialogResult.No) { Updater.OpenPage(u.PageUrl); return; }
         if (r == DialogResult.Cancel) { AppSettings.SkippedVersion = u.Tag; _updateItem.Visible = false; return; }
         try
@@ -422,7 +422,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             _updateItem.Enabled = true;
             _updateItem.Text = $"Install update {u.Version} …";
-            MessageBox.Show("The update failed: " + ex.Message + "\n\nYou can download it from the release page instead.", "XM2w Battery Tray",
+            MessageBox.Show("The update failed: " + ex.Message + "\n\nYou can download it from the release page instead.", "XM2w Tray",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             Updater.OpenPage(u.PageUrl);
         }
