@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>XM2wBattery</AssemblyName>
+    <RootNamespace>XM2wBattery</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>XM2w Battery Tray</Product>
+    <Description>Unofficial tray battery monitor and settings for the Endgame Gear XM2w 4k v2</Description>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>
