@@ -79,9 +79,11 @@ internal sealed class OptionsForm : Form
         Add(Flow(L("Program:"), _running, addRule, removeRule));
         Add(new Label { Text = "Pick a running program or type its exe name, e.g. cs2.exe. While the settings window is open nothing is switched.", AutoSize = true, MaximumSize = new Size(560, 0) });
 
-        var ok = new Button { Text = "OK", AutoSize = true, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-        ok.Click += (_, _) => SaveAndClose();
+        // The window is shown modeless (Show), so a button's DialogResult would not close it: close it here.
+        var ok = new Button { Text = "OK", AutoSize = true };
+        var cancel = new Button { Text = "Cancel", AutoSize = true };
+        ok.Click += (_, _) => { SaveAndClose(); DialogResult = DialogResult.OK; Close(); };
+        cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         bar.Controls.AddRange(new Control[] { cancel, ok });
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };

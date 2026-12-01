@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>XM2wBattery</AssemblyName>
     <RootNamespace>XM2wBattery</RootNamespace>
-    <Version>1.1.2</Version>
+    <Version>1.1.3</Version>
     <Product>XM2w 4k v2 Companion</Product>
     <Description>Unofficial companion app for the Endgame Gear XM2w 4k v2: battery, settings, profiles</Description>
     <InvariantGlobalization>true</InvariantGlobalization>

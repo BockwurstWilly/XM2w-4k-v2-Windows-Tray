@@ -184,16 +184,20 @@ internal static class Xm2w
                 using var h = Native.CreateFile(dev.Path, Native.GENERIC_READ | Native.GENERIC_WRITE,
                     Native.FILE_SHARE_READ | Native.FILE_SHARE_WRITE, IntPtr.Zero, Native.OPEN_EXISTING, 0, IntPtr.Zero);
                 if (h.IsInvalid) continue;
-                var cmd = new byte[64]; cmd[0] = ReportId; cmd[1] = 0x12;
-                if (!Native.HidD_SetFeature(h, cmd, 64)) continue;
-                Thread.Sleep(dev.Pid == PidWired ? 150 : 400);
-                var resp = new byte[0x411];
-                for (int attempt = 0; attempt < 4; attempt++)
+                for (int round = 0; round < 2; round++)
                 {
-                    Array.Clear(resp); resp[0] = 0xA0;
-                    if (Native.HidD_GetFeature(h, resp, resp.Length) && resp[1] == 1)
-                        return resp[0x10..0x410];
-                    Thread.Sleep(200);
+                    if (round == 1 && (dev.Pid == PidWired || !Wake(h))) break;
+                    var cmd = new byte[64]; cmd[0] = ReportId; cmd[1] = 0x12;
+                    if (!Native.HidD_SetFeature(h, cmd, 64)) break;
+                    Thread.Sleep(dev.Pid == PidWired ? 150 : 400);
+                    var resp = new byte[0x411];
+                    for (int attempt = 0; attempt < 4; attempt++)
+                    {
+                        Array.Clear(resp); resp[0] = 0xA0;
+                        if (Native.HidD_GetFeature(h, resp, resp.Length) && resp[1] == 1)
+                            return resp[0x10..0x410];
+                        Thread.Sleep(200);
+                    }
                 }
             }
             return null;
@@ -216,29 +220,56 @@ internal static class Xm2w
                 using var h = Native.CreateFile(dev.Path, Native.GENERIC_READ | Native.GENERIC_WRITE,
                     Native.FILE_SHARE_READ | Native.FILE_SHARE_WRITE, IntPtr.Zero, Native.OPEN_EXISTING, 0, IntPtr.Zero);
                 if (h.IsInvalid) continue;
-                bool sent = false;
-                for (int i = 0; i < 4 && !sent; i++)
+                for (int round = 0; round < 2; round++)
                 {
-                    sent = Native.HidD_SetFeature(h, (byte[])packet.Clone(), 64);
-                    if (!sent) Thread.Sleep(50);
-                }
-                if (!sent) continue;
-                Thread.Sleep(waitMs);
-                var resp = new byte[64];
-                for (int attempt = 0; attempt < 4; attempt++)
-                {
-                    Array.Clear(resp); resp[0] = ReportId;
-                    if (Native.HidD_GetFeature(h, resp, 64))
-                    {
-                        if (resp[1] == 1) return resp;
-                        if (resp[1] != 3) break;
-                    }
-                    Thread.Sleep(waitMs + 200);
+                    var (resp, status) = SendAndRead(h, packet, waitMs);
+                    if (resp is not null) return resp;
+                    // 0x08: the dongle has not set up the link to the mouse yet (e.g. after a reboot)
+                    if (round == 1 || status != StatusLinkDown || dev.Pid == PidWired || !Wake(h)) break;
                 }
                 return null; // command reached this device but was not confirmed: don't try another path
             }
             return null;
         }
+    }
+
+    private const byte StatusOk = 0x01, StatusBusy = 0x03, StatusLinkDown = 0x08;
+
+    /// <summary>SetFeature, wait, GetFeature with retries while busy. Returns the answer or null plus the last status byte.</summary>
+    private static (byte[]? Resp, byte Status) SendAndRead(Microsoft.Win32.SafeHandles.SafeFileHandle h, byte[] packet, int waitMs)
+    {
+        bool sent = false;
+        for (int i = 0; i < 4 && !sent; i++)
+        {
+            sent = Native.HidD_SetFeature(h, (byte[])packet.Clone(), packet.Length);
+            if (!sent) Thread.Sleep(50);
+        }
+        if (!sent) return (null, 0);
+        Thread.Sleep(waitMs);
+        var resp = new byte[packet.Length];
+        byte status = 0;
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            Array.Clear(resp); resp[0] = ReportId;
+            if (Native.HidD_GetFeature(h, resp, resp.Length))
+            {
+                status = resp[1];
+                if (status == StatusOk) return (resp, status);
+                if (status != StatusBusy) break;
+            }
+            Thread.Sleep(Math.Min(waitMs, 400) + attempt * 200);
+        }
+        return (null, status);
+    }
+
+    /// <summary>
+    /// After a reboot the 4K dongle answers every command with status 0x08 until it gets the link command
+    /// 0F 0F (found by testing; the official tool sends it before writing). Returns true when the dongle confirmed.
+    /// </summary>
+    private static bool Wake(Microsoft.Win32.SafeHandles.SafeFileHandle h)
+    {
+        var p = new byte[64]; p[0] = ReportId; p[1] = 0x0F; p[2] = 0x0F;
+        return SendAndRead(h, p, 300).Resp is not null;
     }
 
     public static bool IsWired()
@@ -278,27 +309,9 @@ internal static class Xm2w
 
         var cmd = new byte[dev.FeatureLen];
         cmd[0] = ReportId; cmd[1] = CmdBattery;
-        bool sent = false;
-        for (int i = 0; i < 4 && !sent; i++)
-        {
-            sent = Native.HidD_SetFeature(h, cmd, cmd.Length);
-            if (!sent) Thread.Sleep(50);
-        }
-        if (!sent) throw new Win32Exception(Marshal.GetLastWin32Error(), "Send failed");
-
-        Thread.Sleep(350);
-        var resp = new byte[dev.FeatureLen];
-        for (int attempt = 0; attempt < 4; attempt++)
-        {
-            Array.Clear(resp);
-            resp[0] = ReportId;
-            if (Native.HidD_GetFeature(h, resp, resp.Length))
-            {
-                if (resp[1] == 1) return resp[16];
-                if (resp[1] != 3) return null; // anything but "busy" = no valid answer
-            }
-            Thread.Sleep(200 + attempt * 200);
-        }
-        return null;
+        var (resp, status) = SendAndRead(h, cmd, 350);
+        if (resp is null && status == StatusLinkDown && dev.Pid != PidWired && Wake(h))
+            (resp, _) = SendAndRead(h, cmd, 350);
+        return resp?[16];
     }
 }
